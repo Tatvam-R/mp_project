@@ -1,0 +1,35 @@
+# Automated Bibliometric Profile Builder - Dependencies
+
+# Google Scholar scraping
+scholarly==1.7.11
+
+# HTTP requests
+requests==2.31.0
+
+# CrossRef API client
+habanero==1.2.3
+
+# Excel file handling
+openpyxl==3.1.2
+pandas==2.1.4
+
+# Rate limiting and retries
+tenacity==8.2.3
+ratelimit==2.2.1
+
+# Progress bar
+tqdm==4.66.1
+
+# Environment variables
+python-dotenv==1.0.0
+
+# HTML parsing (for additional scraping if needed)
+beautifulsoup4==4.12.2
+lxml==5.1.0
+
+# CLI interface
+click==8.1.7
+rich==13.7.0
+
+# Data validation
+pydantic==2.5.3
