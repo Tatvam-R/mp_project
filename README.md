@@ -1,6 +1,6 @@
 # Automated Bibliometric Profile Builder
 
-A Python tool that builds comprehensive bibliometric profiles for researchers by aggregating data from multiple academic sources. Given a Google Scholar profile URL, it fetches all publications and enriches them with detailed metadata from CrossRef, Scopus, and Semantic Scholar.
+A Python web application that builds comprehensive bibliometric profiles for researchers by aggregating data from multiple academic sources. You enter a Google Scholar profile URL in the browser; the backend fetches publications and enriches them with CrossRef, Scopus, and Semantic Scholar. You can export to Excel with chosen columns and year filters without re-scraping (until the server restarts or the job expires from memory).
 
 ## Features
 
@@ -8,7 +8,8 @@ A Python tool that builds comprehensive bibliometric profiles for researchers by
 - **Comprehensive Metadata**: Extracts title, authors, year, journal/conference, volume, issue, pages, DOI, ISSN, and more
 - **Author Role Detection**: Identifies if the researcher is first author, corresponding author, or co-author
 - **Scopus Indexing Status**: Checks whether each publication is indexed in Scopus
-- **Excel Export**: Generates a well-formatted Excel file with multiple sheets (Profile, Publications, Statistics)
+- **Web UI + REST API**: Browser workflow and `/docs` OpenAPI
+- **Excel Export**: Configurable columns, optional year range, multiple sheets (Profile, Publications, Statistics)
 - **Rate Limiting**: Built-in rate limiting to avoid API blocks
 - **Retry Logic**: Automatic retries for failed requests
 
@@ -75,60 +76,23 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-4. (Optional) Set up API keys:
-```bash
-# Copy the example environment file
-copy .env.example .env  # Windows
-cp .env.example .env    # Linux/Mac
-
-# Edit .env and add your API keys
-```
+4. (Optional) Create a `.env` file in the project root and set API keys (see **API Keys** below).
 
 ## Usage
 
-### Simple Interactive Mode
+### Web application
 
-Run the interactive script and follow the prompts:
-
-```bash
-python run.py
-```
-
-### Command Line Interface
+From the project root, with your virtual environment activated:
 
 ```bash
-# Basic usage
-python main.py "https://scholar.google.com/citations?user=AUTHOR_ID"
-
-# With options
-python main.py "https://scholar.google.com/citations?user=AUTHOR_ID" \
-    --output "researcher_profile.xlsx" \
-    --limit 50
-
-# Skip certain data sources
-python main.py "https://scholar.google.com/citations?user=AUTHOR_ID" \
-    --no-scopus \
-    --no-semantic-scholar
-
-# With Scopus API key
-python main.py "https://scholar.google.com/citations?user=AUTHOR_ID" \
-    --scopus-key "YOUR_API_KEY"
+python -m uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-### CLI Options
+Open **http://127.0.0.1:8000** for the UI. Interactive API documentation is at **http://127.0.0.1:8000/docs**.
 
-| Option | Description |
-|--------|-------------|
-| `--output, -o` | Output Excel file path |
-| `--limit, -l` | Maximum publications to fetch |
-| `--no-crossref` | Skip CrossRef enrichment |
-| `--no-scopus` | Skip Scopus enrichment |
-| `--no-semantic-scholar` | Skip Semantic Scholar enrichment |
-| `--use-proxy` | Use proxy for Google Scholar (slower) |
-| `--scopus-key` | Scopus API key |
-| `--quiet, -q` | Minimal output |
+The UI runs a **build job** (scrape + enrichment) once; after it completes you can download Excel multiple times with different column and year settings without triggering another scrape.
 
-### Python API
+### Python API (library)
 
 ```python
 from profile_builder import BibliometricProfileBuilder
@@ -172,7 +136,7 @@ Scopus API is required to check Scopus indexing status. Without it, the tool wil
 1. Go to [https://dev.elsevier.com/](https://dev.elsevier.com/)
 2. Create an account (free for academic use)
 3. Create an API key
-4. Set the key in `.env` file or pass via `--scopus-key`
+4. Set the key in your `.env` file (`SCOPUS_API_KEY`)
 
 ### CrossRef (No Key Required)
 
@@ -196,7 +160,7 @@ Semantic Scholar works without an API key but with limited rate. For higher limi
 
 ## Limitations
 
-1. **Google Scholar Rate Limiting**: Google Scholar may temporarily block requests if too many are made. Use `--use-proxy` flag for heavy usage.
+1. **Google Scholar Rate Limiting**: Google Scholar may temporarily block requests if too many are made. In the web UI, enable **Use proxy** when starting a build if needed.
 
 2. **Scopus Access**: Scopus API requires institutional access or a paid subscription for full features.
 
@@ -212,7 +176,7 @@ Make sure the URL is a valid Google Scholar profile URL:
 - ❌ `https://scholar.google.com/scholar?q=author`
 
 ### "Rate limit exceeded"
-Wait a few minutes and try again, or use the `--use-proxy` flag.
+Wait a few minutes and try again, or start a new build with **Use proxy** enabled in the UI.
 
 ### "Scopus API: Invalid API key"
 Check that your Scopus API key is correct and has the necessary permissions.
@@ -221,8 +185,9 @@ Check that your Scopus API key is correct and has the necessary permissions.
 
 ```
 Minor Project/
-├── main.py              # CLI application
-├── run.py               # Interactive script
+├── api/
+│   └── main.py          # FastAPI app, job API, static file mount
+├── static/              # Web UI (HTML, CSS, JS)
 ├── profile_builder.py   # Main orchestrator
 ├── models.py            # Data models
 ├── config.py            # Configuration
@@ -234,7 +199,7 @@ Minor Project/
 │   ├── scopus_client.py       # Scopus API client
 │   └── semantic_scholar_client.py  # Semantic Scholar client
 ├── requirements.txt     # Dependencies
-├── .env.example         # Environment variables template
+├── .env                 # API keys (create locally; do not commit)
 └── README.md            # This file
 ```
 

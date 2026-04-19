@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bibliometric Profile Builder</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div class="layout">
+    <header class="header">
+      <h1>Bibliometric Profile Builder</h1>
+      <p class="tagline">Fetch from Google Scholar once, then customize your Excel columns for each download.</p>
+    </header>
+
+    <main class="card">
+      <section id="step-form" class="section">
+        <h2>1. Scholar profile</h2>
+        <label class="label" for="scholar-url">Google Scholar URL or author ID</label>
+        <input id="scholar-url" type="text" class="input" placeholder="https://scholar.google.com/citations?user=…" autocomplete="url" />
+
+        <div class="row">
+          <div class="field">
+            <label class="label" for="pub-limit">Publication limit (optional)</label>
+            <input id="pub-limit" type="number" min="1" class="input input-narrow" placeholder="All" />
+          </div>
+          <label class="checkbox">
+            <input id="use-proxy" type="checkbox" />
+            Use proxy (slower; may help if Scholar blocks you)
+          </label>
+        </div>
+
+        <div class="toggles">
+          <span class="label">Enrichment</span>
+          <label class="checkbox"><input id="enrich-crossref" type="checkbox" checked /> CrossRef</label>
+          <label class="checkbox"><input id="enrich-scopus" type="checkbox" checked /> Scopus <span class="hint">(needs API key in .env)</span></label>
+          <label class="checkbox"><input id="enrich-semantic" type="checkbox" checked /> Semantic Scholar</label>
+        </div>
+
+        <button id="btn-start" type="button" class="btn primary">Start build</button>
+        <p id="form-error" class="error" hidden></p>
+      </section>
+
+      <section id="step-progress" class="section hidden">
+        <h2>2. Building profile</h2>
+        <div class="progress-box">
+          <div class="spinner" aria-hidden="true"></div>
+          <p id="progress-message" class="progress-text">Queued…</p>
+          <p class="hint">This can take several minutes for large profiles. The server stores the result so you can export again with different columns without re-scraping.</p>
+        </div>
+      </section>
+
+      <section id="step-export" class="section hidden">
+        <h2>3. Choose Excel contents</h2>
+        <p id="export-summary" class="summary"></p>
+
+        <div class="export-grid">
+          <div>
+            <h3 class="subhead">Workbook sheets</h3>
+            <div id="sheet-options" class="checkbox-list"></div>
+          </div>
+          <div>
+            <h3 class="subhead">Publication columns</h3>
+            <div class="column-actions">
+              <button type="button" class="btn ghost btn-small" id="btn-select-all">Select all</button>
+              <button type="button" class="btn ghost btn-small" id="btn-select-none">Clear</button>
+            </div>
+            <div id="field-options" class="checkbox-list scroll"></div>
+          </div>
+        </div>
+
+        <div class="year-block">
+          <h3 class="subhead">Publication years in Excel</h3>
+          <p id="year-dataset-hint" class="hint year-dataset-hint"></p>
+          <label class="radio">
+            <input type="radio" name="year-mode" value="all" checked />
+            All years (same as full profile)
+          </label>
+          <label class="radio">
+            <input type="radio" name="year-mode" value="custom" />
+            Custom range (only matching rows in Publications &amp; Summary)
+          </label>
+          <div id="year-custom" class="year-custom hidden">
+            <div class="year-inputs">
+              <div class="field">
+                <label class="label" for="year-from">From year</label>
+                <input id="year-from" class="input input-narrow" type="number" min="1900" max="2100" placeholder="e.g. 2015" />
+              </div>
+              <div class="field">
+                <label class="label" for="year-to">To year</label>
+                <input id="year-to" class="input input-narrow" type="number" min="1900" max="2100" placeholder="e.g. 2024" disabled />
+              </div>
+            </div>
+            <label class="checkbox">
+              <input id="year-to-present" type="checkbox" checked />
+              Through present (no end year — leave “To year” open)
+            </label>
+            <p class="hint">Works without re-scraping. Items with no year are omitted when a range is used.</p>
+          </div>
+        </div>
+
+        <button id="btn-download" type="button" class="btn primary">Download Excel</button>
+        <p id="export-error" class="error" hidden></p>
+
+        <p class="hint footer-hint">You can change selections and download again — no new scrape.</p>
+        <button type="button" class="btn ghost" id="btn-new">New profile</button>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <a href="/docs" target="_blank" rel="noopener">API docs</a>
+    </footer>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

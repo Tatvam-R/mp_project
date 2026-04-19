@@ -15,7 +15,6 @@ pandas==2.1.4
 
 # Rate limiting and retries
 tenacity==8.2.3
-ratelimit==2.2.1
 
 # Progress bar
 tqdm==4.66.1
@@ -27,9 +26,9 @@ python-dotenv==1.0.0
 beautifulsoup4==4.12.2
 lxml==5.1.0
 
-# CLI interface
-click==8.1.7
-rich==13.7.0
-
 # Data validation
 pydantic==2.5.3
+
+# Web API
+fastapi==0.109.2
+uvicorn[standard]==0.27.1

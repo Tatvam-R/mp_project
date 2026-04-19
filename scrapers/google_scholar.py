@@ -4,7 +4,11 @@ Google Scholar scraper using the scholarly library.
 
 import re
 import time
-from typing import Optional, List, Tuple
+from typing import Optional, List, Tuple, Dict
+from urllib.parse import urlparse
+
+import requests
+from bs4 import BeautifulSoup
 from scholarly import scholarly, ProxyGenerator
 from tenacity import retry, stop_after_attempt, wait_exponential
 
@@ -207,6 +211,12 @@ class GoogleScholarScraper:
             title=pub_data.get('title', 'Untitled'),
             authors=authors,
             year=pub_data.get('year'),
+            publication_date=(
+                pub_data.get('publication_date')
+                or pub_data.get('pub_date')
+                or pub_data.get('date')
+                or (str(pub_data.get('year')) if pub_data.get('year') else None)
+            ),
             journal_name=pub_data.get('journal', ''),
             publisher=pub_data.get('publisher', ''),
             publication_type=pub_type,
@@ -215,6 +225,7 @@ class GoogleScholarScraper:
             google_scholar_url=pub_data.get('pub_url', ''),
             abstract=pub_data.get('abstract', ''),
             volume=pub_data.get('volume'),
+            issue=pub_data.get('issue') or pub_data.get('number'),
             pages=pub_data.get('pages'),
         )
         
@@ -228,6 +239,143 @@ class GoogleScholarScraper:
         pub.researcher_position = position
         
         return pub
+
+    @staticmethod
+    def _normalize_meta_key(key: str) -> str:
+        return (key or "").strip().lower()
+
+    @staticmethod
+    def _first_nonempty(*values: Optional[str]) -> Optional[str]:
+        for v in values:
+            if v is None:
+                continue
+            v2 = str(v).strip()
+            if v2:
+                return v2
+        return None
+
+    def _extract_citation_meta(self, html: str) -> Dict[str, List[str]]:
+        """
+        Extract publisher metadata from HTML meta tags.
+        Returns dict: key -> list of values (order preserved).
+        """
+        soup = BeautifulSoup(html, "lxml")
+        metas: Dict[str, List[str]] = {}
+        for m in soup.find_all("meta"):
+            name = m.get("name") or m.get("property") or m.get("itemprop")
+            content = m.get("content")
+            if not name or not content:
+                continue
+            k = self._normalize_meta_key(name)
+            v = str(content).strip()
+            if not v:
+                continue
+            metas.setdefault(k, []).append(v)
+        return metas
+
+    def _looks_like_google_scholar_url(self, url: str) -> bool:
+        try:
+            host = (urlparse(url).netloc or "").lower()
+            return "scholar.google" in host
+        except Exception:
+            return False
+
+    def enrich_publication_from_landing_page(self, pub: Publication) -> Publication:
+        """
+        Best-effort enrichment by visiting the publication landing page (pub.url).
+        Uses common meta tags like citation_doi/citation_issn/citation_volume/etc.
+        """
+        if not pub.url:
+            return pub
+
+        if self._looks_like_google_scholar_url(pub.url):
+            return pub
+
+        try:
+            headers = {"User-Agent": config.USER_AGENT}
+            resp = requests.get(
+                pub.url,
+                headers=headers,
+                timeout=config.REQUEST_TIMEOUT,
+                allow_redirects=True,
+            )
+            if resp.status_code >= 400 or not resp.text:
+                return pub
+
+            meta = self._extract_citation_meta(resp.text)
+
+            pub.doi = self._first_nonempty(pub.doi, (meta.get("citation_doi") or [None])[0])
+
+            issn_vals = meta.get("citation_issn") or meta.get("prism.issn") or []
+            eissn_vals = meta.get("citation_eissn") or meta.get("prism.eissn") or []
+            pub.issn = self._first_nonempty(pub.issn, issn_vals[0] if issn_vals else None)
+            pub.eissn = self._first_nonempty(pub.eissn, eissn_vals[0] if eissn_vals else None)
+
+            pub.journal_name = self._first_nonempty(
+                pub.journal_name,
+                (meta.get("citation_journal_title") or [None])[0],
+                (meta.get("prism.publicationname") or [None])[0],
+            )
+            pub.conference_name = self._first_nonempty(
+                pub.conference_name,
+                (meta.get("citation_conference_title") or [None])[0],
+            )
+            pub.publisher = self._first_nonempty(
+                pub.publisher,
+                (meta.get("citation_publisher") or [None])[0],
+                (meta.get("dc.publisher") or [None])[0],
+            )
+
+            pub.volume = self._first_nonempty(pub.volume, (meta.get("citation_volume") or [None])[0])
+            pub.issue = self._first_nonempty(
+                pub.issue,
+                (meta.get("citation_issue") or [None])[0],
+                (meta.get("citation_number") or [None])[0],
+            )
+
+            first_page = (meta.get("citation_firstpage") or [None])[0]
+            last_page = (meta.get("citation_lastpage") or [None])[0]
+            pub.page_start = self._first_nonempty(pub.page_start, first_page)
+            pub.page_end = self._first_nonempty(pub.page_end, last_page)
+            if not pub.pages and pub.page_start and pub.page_end:
+                pub.pages = f"{pub.page_start}-{pub.page_end}"
+
+            pub.publication_date = self._first_nonempty(
+                pub.publication_date,
+                (meta.get("citation_publication_date") or [None])[0],
+                (meta.get("citation_online_date") or [None])[0],
+                (meta.get("dc.date") or [None])[0],
+            )
+            pub.date_of_issue = self._first_nonempty(
+                pub.date_of_issue,
+                (meta.get("citation_issue_date") or [None])[0],
+                (meta.get("citation_date") or [None])[0],
+            )
+
+        except Exception:
+            return pub
+
+        return pub
+
+    def enrich_publications_from_links(
+        self,
+        publications: List[Publication],
+        limit: Optional[int] = None,
+    ) -> List[Publication]:
+        """
+        Best-effort: visit each publication URL and extract missing details.
+        """
+        if not publications:
+            return publications
+
+        subset = publications[:limit] if limit else publications
+        for i, pub in enumerate(subset, 1):
+            time.sleep(1.0 / max(config.GOOGLE_SCHOLAR_RATE_LIMIT, 0.1))
+            subset[i - 1] = self.enrich_publication_from_landing_page(pub)
+
+        if limit:
+            return subset + publications[limit:]
+        return subset
     
     @retry(stop=stop_after_attempt(config.MAX_RETRIES), 
            wait=wait_exponential(multiplier=1, min=4, max=10))

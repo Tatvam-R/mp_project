@@ -3,16 +3,15 @@ Excel exporter for bibliometric data.
 Creates a comprehensive Excel file with researcher profile and publications.
 """
 
-import os
+from dataclasses import replace
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional, Sequence, Tuple
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
-from openpyxl.utils.dataframe import dataframe_to_rows
 from openpyxl.utils import get_column_letter
 
-from models import ResearcherProfile, Publication, PublicationType
+from models import ResearcherProfile, Publication
 
 
 class ExcelExporter:
@@ -94,26 +93,120 @@ class ExcelExporter:
                 return ''
             return str(value)
     
-    def _create_profile_sheet(self, wb: Workbook, profile: ResearcherProfile):
+    @classmethod
+    def list_publication_field_options(cls) -> List[dict]:
+        """Metadata for API/UI: selectable publication columns."""
+        return [
+            {"id": field_id, "label": header, "default": True}
+            for header, field_id, _width in cls.PUBLICATION_COLUMNS
+        ]
+
+    @staticmethod
+    def list_sheet_options() -> List[dict]:
+        """Metadata for optional workbook sheets (publications sheet is always included)."""
+        return [
+            {"id": "profile", "label": "Researcher Profile", "default": True},
+            {"id": "summary", "label": "Summary Statistics", "default": True},
+        ]
+
+    @staticmethod
+    def filter_publications_by_year(
+        publications: Sequence[Publication],
+        year_from: Optional[int],
+        year_to: Optional[int],
+    ) -> List[Publication]:
+        """
+        Filter publications by calendar year (inclusive).
+        Both bounds None = no filtering (caller should use the original list).
+        Publications with missing year are omitted when any bound is set.
+        """
+        if year_from is None and year_to is None:
+            return list(publications)
+        out: List[Publication] = []
+        for p in publications:
+            y = p.year
+            if y is None:
+                continue
+            if year_from is not None and y < year_from:
+                continue
+            if year_to is not None and y > year_to:
+                continue
+            out.append(p)
+        return out
+
+    @staticmethod
+    def year_filter_label(year_from: Optional[int], year_to: Optional[int]) -> str:
+        """Human-readable description for the profile sheet."""
+        if year_from is None and year_to is None:
+            return "All years"
+        if year_from is not None and year_to is not None:
+            return f"{year_from} – {year_to}"
+        if year_from is not None:
+            return f"{year_from} – present"
+        return f"Up to {year_to}"
+
+    def _resolve_publication_columns(
+        self, publication_fields: Optional[Sequence[str]]
+    ) -> List[Tuple[str, str, int]]:
+        """Return (header, field_key, width) tuples in the requested order."""
+        if publication_fields is None:
+            return list(self.PUBLICATION_COLUMNS)
+        by_id = {t[1]: t for t in self.PUBLICATION_COLUMNS}
+        resolved: List[Tuple[str, str, int]] = []
+        for fid in publication_fields:
+            if fid not in by_id:
+                raise ValueError(f"Unknown publication field: {fid}")
+            resolved.append(by_id[fid])
+        return resolved
+
+    def _create_profile_sheet(
+        self,
+        wb: Workbook,
+        profile: ResearcherProfile,
+        index: int = 0,
+        year_filter_label: Optional[str] = None,
+    ):
         """Create a sheet with researcher profile summary."""
-        ws = wb.create_sheet("Researcher Profile", 0)
-        
-        # Profile data
-        profile_data = [
+        ws = wb.create_sheet("Researcher Profile", index)
+
+        in_export = year_filter_label is not None
+        total_pub_label = (
+            "Total Publications (in export)" if in_export else "Total Publications"
+        )
+        scopus_idx_label = (
+            "Scopus-Indexed Pubs (in export)"
+            if in_export
+            else "Scopus-Indexed Publications"
+        )
+
+        profile_data: List[Tuple[str, object]] = [
             ('Name', profile.name),
             ('Affiliation', profile.affiliation or 'N/A'),
             ('Google Scholar ID', profile.scholar_id or 'N/A'),
             ('Google Scholar URL', profile.google_scholar_url or 'N/A'),
             ('ORCID', profile.orcid or 'N/A'),
             ('Scopus Author ID', profile.scopus_author_id or 'N/A'),
+        ]
+        if year_filter_label:
+            profile_data += [
+                ('', ''),
+                ('EXPORT FILTER', ''),
+                ('Publication years', year_filter_label),
+                (
+                    'Note',
+                    'Rows below that count publications use only works in this year range. '
+                    'Scholar h-index and total citations are still full-profile values.',
+                ),
+            ]
+        profile_data += [
             ('', ''),
             ('METRICS', ''),
             ('H-Index (Scholar)', profile.h_index or 'N/A'),
             ('H-Index (Scopus)', profile.h_index_scopus or 'N/A'),
             ('i10-Index', profile.i10_index or 'N/A'),
             ('Total Citations', profile.total_citations or 'N/A'),
-            ('Total Publications', profile.total_publications),
-            ('Scopus-Indexed Publications', profile.scopus_indexed_count),
+            (total_pub_label, profile.total_publications),
+            (scopus_idx_label, profile.scopus_indexed_count),
             ('', ''),
             ('RESEARCH INTERESTS', ''),
             ('Interests', ', '.join(profile.interests) if profile.interests else 'N/A'),
@@ -131,7 +224,13 @@ class ExcelExporter:
             cell_value = ws.cell(row=row_idx, column=2, value=value)
             
             # Style section headers
-            if label in ['METRICS', 'RESEARCH INTERESTS', 'PUBLICATION STATISTICS', 'REPORT GENERATED']:
+            if label in [
+                'METRICS',
+                'RESEARCH INTERESTS',
+                'PUBLICATION STATISTICS',
+                'REPORT GENERATED',
+                'EXPORT FILTER',
+            ]:
                 cell_label.font = Font(bold=True, size=12)
                 cell_label.fill = PatternFill(start_color='D6DCE4', end_color='D6DCE4', fill_type='solid')
                 cell_value.fill = PatternFill(start_color='D6DCE4', end_color='D6DCE4', fill_type='solid')
@@ -142,12 +241,19 @@ class ExcelExporter:
         ws.column_dimensions['A'].width = 30
         ws.column_dimensions['B'].width = 60
     
-    def _create_publications_sheet(self, wb: Workbook, profile: ResearcherProfile):
+    def _create_publications_sheet(
+        self,
+        wb: Workbook,
+        profile: ResearcherProfile,
+        columns: Optional[Sequence[Tuple[str, str, int]]] = None,
+        index: int = 1,
+    ):
         """Create a sheet with all publications."""
-        ws = wb.create_sheet("Publications", 1)
+        cols = list(columns) if columns is not None else list(self.PUBLICATION_COLUMNS)
+        ws = wb.create_sheet("Publications", index)
         
         # Create header row
-        for col_idx, (header, field, width) in enumerate(self.PUBLICATION_COLUMNS, 1):
+        for col_idx, (header, field, width) in enumerate(cols, 1):
             cell = ws.cell(row=1, column=col_idx, value=header)
             cell.font = self.header_font
             cell.fill = self.header_fill
@@ -160,7 +266,7 @@ class ExcelExporter:
         
         # Add publication data
         for row_idx, pub in enumerate(profile.publications, 2):
-            for col_idx, (header, field, width) in enumerate(self.PUBLICATION_COLUMNS, 1):
+            for col_idx, (header, field, width) in enumerate(cols, 1):
                 value = self._get_publication_value(pub, field, row_idx - 1)
                 cell = ws.cell(row=row_idx, column=col_idx, value=value)
                 cell.alignment = self.cell_alignment
@@ -175,9 +281,11 @@ class ExcelExporter:
         for row_idx in range(2, len(profile.publications) + 2):
             ws.row_dimensions[row_idx].height = 45
     
-    def _create_summary_sheet(self, wb: Workbook, profile: ResearcherProfile):
+    def _create_summary_sheet(
+        self, wb: Workbook, profile: ResearcherProfile, index: int = 2
+    ):
         """Create a summary statistics sheet."""
-        ws = wb.create_sheet("Summary Statistics", 2)
+        ws = wb.create_sheet("Summary Statistics", index)
         
         # Publication by year
         year_counts = {}
@@ -262,7 +370,12 @@ class ExcelExporter:
     def export(
         self, 
         profile: ResearcherProfile, 
-        output_path: Optional[str] = None
+        output_path: Optional[str] = None,
+        publication_fields: Optional[Sequence[str]] = None,
+        include_profile_sheet: bool = True,
+        include_summary_sheet: bool = True,
+        year_from: Optional[int] = None,
+        year_to: Optional[int] = None,
     ) -> str:
         """
         Export researcher profile to Excel.
@@ -270,6 +383,12 @@ class ExcelExporter:
         Args:
             profile: The researcher profile to export
             output_path: Optional output file path
+            publication_fields: Publication column field ids (e.g. 'title'); order preserved.
+                None means all columns in default order.
+            include_profile_sheet: Include the Researcher Profile sheet
+            include_summary_sheet: Include the Summary Statistics sheet
+            year_from: Minimum publication year (inclusive); None = no lower bound
+            year_to: Maximum publication year (inclusive); None = no upper bound ("present")
             
         Returns:
             Path to the created Excel file
@@ -281,6 +400,21 @@ class ExcelExporter:
             timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
             output_path = f"{safe_name}_bibliometric_profile_{timestamp}.xlsx"
         
+        pub_columns = self._resolve_publication_columns(publication_fields)
+
+        if year_from is not None and year_to is not None and year_from > year_to:
+            raise ValueError("year_from must be less than or equal to year_to")
+
+        if year_from is None and year_to is None:
+            export_profile = profile
+            y_label: Optional[str] = None
+        else:
+            filtered = self.filter_publications_by_year(
+                profile.publications, year_from, year_to
+            )
+            export_profile = replace(profile, publications=filtered)
+            y_label = self.year_filter_label(year_from, year_to)
+        
         # Create workbook
         wb = Workbook()
         
@@ -288,10 +422,18 @@ class ExcelExporter:
         if 'Sheet' in wb.sheetnames:
             del wb['Sheet']
         
-        # Create sheets
-        self._create_profile_sheet(wb, profile)
-        self._create_publications_sheet(wb, profile)
-        self._create_summary_sheet(wb, profile)
+        insert_at = 0
+        if include_profile_sheet:
+            self._create_profile_sheet(
+                wb, export_profile, index=insert_at, year_filter_label=y_label
+            )
+            insert_at += 1
+        self._create_publications_sheet(
+            wb, export_profile, columns=pub_columns, index=insert_at
+        )
+        insert_at += 1
+        if include_summary_sheet:
+            self._create_summary_sheet(wb, export_profile, index=insert_at)
         
         # Save workbook
         wb.save(output_path)

@@ -3,10 +3,10 @@ Main profile builder that orchestrates data collection from multiple sources.
 """
 
 from datetime import datetime
-from typing import Optional, List, Callable
+from typing import Optional
 from tqdm import tqdm
 
-from models import ResearcherProfile, Publication
+from models import ResearcherProfile
 from scrapers.google_scholar import GoogleScholarScraper
 from scrapers.crossref_client import CrossRefClient
 from scrapers.scopus_client import ScopusClient
@@ -40,11 +40,6 @@ class BibliometricProfileBuilder:
         self.scopus_client = ScopusClient(api_key=scopus_api_key)
         self.semantic_scholar_client = SemanticScholarClient(api_key=semantic_scholar_api_key)
         self.exporter = ExcelExporter()
-    
-    def _print_progress(self, current: int, total: int, title: str):
-        """Print progress message."""
-        short_title = title[:40] + '...' if len(title) > 40 else title
-        print(f"  [{current}/{total}] {short_title}")
     
     def build_profile(
         self,
